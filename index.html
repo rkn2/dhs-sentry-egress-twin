@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Stadium egress twin</title>
+<style>
+:root{--bg:#0b1f3f;--surface:#11294f;--ink:#eef3fb;--sub:#a9bad6;--line:#2b4a7a;--accent:#8fb8ff}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,-apple-system,Segoe UI,sans-serif}
+#gate{position:fixed;inset:0;display:grid;place-items:center;padding:16px}
+form{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:24px;display:grid;gap:12px;width:min(380px,100%)}
+h1{margin:0;font-size:22px} .eyebrow{margin:0;color:var(--sub);font-size:13px} .sub{color:var(--sub);font-size:13px;margin:0}
+input[type=password]{font:inherit;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:#0b1f3f;color:var(--ink)}
+button{background:var(--accent);color:#0b1f3f;border:0;border-radius:8px;padding:9px;font-weight:600;cursor:pointer}
+label{display:flex;gap:8px;align-items:center;color:var(--sub);font-size:13px}
+</style>
+</head>
+<body>
+<div id="gate"><form id="f">
+  <p class="eyebrow">Penn State Digital Twin Hub</p>
+  <h1>Stadium egress twin</h1>
+  <p class="sub">Enter the password you were given.</p>
+  <input id="pw" type="password" autocomplete="current-password" aria-label="Password" autofocus>
+  <label><input id="rem" type="checkbox"> Remember this device</label>
+  <button type="submit">View</button>
+  <p id="msg" class="sub" role="alert" style="min-height:1.2em"></p>
+</form></div>
+<script>
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const LS = 'dhs-sentry-egress-key';
+let G;
+async function dec(key, buf) { const u = new Uint8Array(buf); return crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.slice(0, 12) }, key, u.slice(12)); }
+async function ok(key) { try { await dec(key, b64(G.check)); return true; } catch (e) { return false; } }
+async function open(key) {
+  const get = async f => { const r = await fetch('data/' + f + '.enc'); if (!r.ok) throw new Error(f + ': ' + r.status); return dec(key, await r.arrayBuffer()); };
+  let html = new TextDecoder().decode(await get('page.html'));
+  for (const s of G.scripts) {
+    const url = URL.createObjectURL(new Blob([await get(s)], { type: 'text/javascript' }));
+    html = html.split('src="' + s + '"').join('src="' + url + '"');
+  }
+  document.open(); document.write(html); document.close();
+}
+(async () => {
+  G = await (await fetch('gate.json')).json();
+  const saved = localStorage.getItem(LS);
+  if (saved) {
+    const k = await crypto.subtle.importKey('raw', b64(saved), 'AES-GCM', true, ['decrypt']);
+    if (await ok(k)) return open(k); localStorage.removeItem(LS);
+  }
+  document.getElementById('f').addEventListener('submit', async e => {
+    e.preventDefault(); const msg = document.getElementById('msg'); msg.textContent = 'Checking…';
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(document.getElementById('pw').value.trim().toLowerCase()), 'PBKDF2', false, ['deriveKey']);
+    const k = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64(G.salt), iterations: G.iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, true, ['decrypt']);
+    if (!(await ok(k))) { msg.textContent = 'That password did not work.'; return; }
+    if (document.getElementById('rem').checked) localStorage.setItem(LS, btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.exportKey('raw', k)))));
+    msg.textContent = 'Opening…'; open(k).catch(err => { msg.textContent = 'Could not open the page: ' + err.message; });
+  });
+})();
+</script>
+</body>
+</html>
